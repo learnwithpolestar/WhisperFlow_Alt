@@ -439,6 +439,7 @@ final class RealtimeTranscriptionService: RealtimeTranscriptFinalizing {
             queryItems.append(URLQueryItem(name: "intent", value: "transcription"))
         }
         components.queryItems = queryItems.isEmpty ? nil : queryItems
+        guard ProviderURLPolicy.allows(components.url) else { return nil }
         return components.url
     }
 

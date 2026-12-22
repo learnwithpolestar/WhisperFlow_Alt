@@ -211,7 +211,7 @@ class TranscriptionService {
             os_log(
                 .error,
                 log: transcriptionLog,
-                "URLSession upload returned HTTP %ld for %{public}@ (bytes=%{public}lld) body=%{public}@",
+                "URLSession upload returned HTTP %ld for %{public}@ (bytes=%{public}lld) body=%{private}@",
                 httpResponse.statusCode,
                 fileURL.lastPathComponent,
                 fileSizeBytes(for: fileURL),
@@ -347,6 +347,9 @@ class TranscriptionService {
 
         guard let normalizedURL = components.url else {
             throw TranscriptionError.invalidBaseURL("Provider URL is malformed.")
+        }
+        guard ProviderURLPolicy.allows(normalizedURL) else {
+            throw TranscriptionError.invalidBaseURL(ProviderURLPolicy.message)
         }
 
         return normalizedURL

@@ -707,15 +707,21 @@ final class UpdateManager: ObservableObject {
             return
         }
 
-        guard let downloadURL = URL(string: dmgAsset.browserDownloadUrl) else { return }
+        // Without a developer team there is nothing to verify against: never self-install.
+        guard let requirement = UpdateSignature.currentRequirement() else {
+            showErrorAlert(UpdateSignature.Failure.unsignedBuild.localizedDescription)
+            return
+        }
+        guard let downloadURL = URL(string: dmgAsset.browserDownloadUrl),
+              downloadURL.scheme?.lowercased() == "https" else { return }
 
         activeDownloadTask?.cancel()
         activeDownloadTask = Task {
-            await performUpdate(downloadURL: downloadURL, expectedSize: dmgAsset.size)
+            await performUpdate(downloadURL: downloadURL, expectedSize: dmgAsset.size, requirement: requirement)
         }
     }
 
-    private func performUpdate(downloadURL: URL, expectedSize: Int) async {
+    private func performUpdate(downloadURL: URL, expectedSize: Int, requirement: String) async {
         let fm = FileManager.default
         let tempDir = fm.temporaryDirectory.appendingPathComponent("notype-update-\(UUID().uuidString)")
 
@@ -833,6 +839,16 @@ final class UpdateManager: ObservableObject {
             let stagedApp = stagingDir.appendingPathComponent(appBundle.lastPathComponent)
             try fm.copyItem(at: appBundle, to: stagedApp)
 
+            // Check the staged copy, which is exactly what will replace this app.
+            do {
+                try await Task.detached {
+                    try UpdateSignature.verify(appAt: stagedApp, requirement: requirement)
+                }.value
+            } catch {
+                try? fm.removeItem(at: stagingDir)
+                throw error
+            }
+
             // Clean up DMG (detach happens in defer above, delete temp dir)
             try? fm.removeItem(at: tempDir)
 
@@ -849,7 +865,7 @@ final class UpdateManager: ObservableObject {
     nonisolated private func mountDMG(at path: URL) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-        process.arguments = ["attach", path.path, "-nobrowse", "-noverify", "-noautoopen", "-plist"]
+        process.arguments = ["attach", path.path, "-nobrowse", "-readonly", "-noautoopen", "-plist"]
 
         let pipe = Pipe()
         process.standardOutput = pipe

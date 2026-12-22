@@ -20,7 +20,8 @@ enum AppContextServiceTests {
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        TestSupport.expect(DesktopScreenshotFallbackPreference.load(from: defaults), "Missing preference must preserve enabled fallback")
+        TestSupport.expect(!DesktopScreenshotFallbackPreference.load(from: defaults), "Full-desktop capture must be off by default")
+        TestSupport.expect(!ContextScreenshotPreference.load(from: defaults), "Screenshots must be off by default")
         TestSupport.expect(defaults.object(forKey: DesktopScreenshotFallbackPreference.storageKey) == nil, "Reading a default must not write it")
 
         for enabled in [false, true, false] {
@@ -29,7 +30,7 @@ enum AppContextServiceTests {
             TestSupport.expectEqual(DesktopScreenshotFallbackPreference.load(from: reloadedDefaults), enabled)
         }
         defaults.removeObject(forKey: DesktopScreenshotFallbackPreference.storageKey)
-        TestSupport.expect(DesktopScreenshotFallbackPreference.load(from: defaults), "Removing preference must restore enabled default")
+        TestSupport.expect(!DesktopScreenshotFallbackPreference.load(from: defaults), "Removing preference must restore the off default")
     }
 
     private static func testDesktopFallbackCaptureBoundary() {
@@ -62,6 +63,11 @@ enum AppContextServiceTests {
 
     private static func testCancellationSkipsScreenshotAfterMetadata() async {
         let service = AppContextService(apiKey: "")
+        let off = service.captureScreenshotIfEnabled { ("synthetic-image", "image/jpeg", nil) }
+        TestSupport.expect(off.dataURL == nil, "Screenshots must not be captured unless enabled")
+        let on = AppContextService(apiKey: "", screenshotsEnabled: true)
+            .captureScreenshotIfEnabled { ("synthetic-image", "image/jpeg", nil) }
+        TestSupport.expectEqual(on.dataURL, "synthetic-image")
         let enabled = service.captureScreenshotIfNotCancelled {
             ("synthetic-image", "image/jpeg", nil)
         }

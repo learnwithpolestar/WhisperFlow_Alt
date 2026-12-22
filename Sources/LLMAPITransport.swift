@@ -51,6 +51,7 @@ enum LLMAPITransport {
         using session: URLSession,
         cache: TemperatureCapabilityCache
     ) async throws -> (Data, URLResponse) {
+        guard ProviderURLPolicy.allows(request.url) else { throw InsecureProviderURLError() }
         let observation = cache.beginObservation(for: request)
         let capability = observation.capability
         let outgoing = capability == .unsupported ? requestWithoutTemperature(request) ?? request : request
@@ -118,6 +119,7 @@ enum LLMAPITransport {
         for request: URLRequest,
         from bodyData: Data
     ) async throws -> (Data, URLResponse) {
+        guard ProviderURLPolicy.allows(request.url) else { throw InsecureProviderURLError() }
         // Fresh session per upload — no poisoned connection re-use.
         let session = makeEphemeralSession(timeout: timeout(for: request))
         defer { session.finishTasksAndInvalidate() }

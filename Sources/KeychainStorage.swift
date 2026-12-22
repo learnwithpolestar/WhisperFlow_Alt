@@ -1,132 +1,153 @@
 import Foundation
 import Security
 
+/// Provider settings. Secrets live in the macOS Keychain; everything else (custom
+/// provider URLs) lives in an owner-only file in Application Support.
 enum AppSettingsStorage {
+    /// The Keychain operations storage needs, injectable so tests never touch a real Keychain.
+    struct SecretStore {
+        var read: (String) -> String?
+        var write: (String, String) -> Bool
+        var delete: (String) -> Void
+    }
+
+    static let legacyAccount = "groq_api_key"
+    static let secretAccounts: Set<String> = [legacyAccount, "transcription_api_key"]
+    /// Written by earlier versions, which moved the main key out of the Keychain.
+    static let fileMigrationKey = "keychain_migration_done"
+
     private static let bundleID = Bundle.main.bundleIdentifier ?? "so.notype"
 
-    private static var storageDirectory: URL {
+    private static var settingsFileURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let appName = AppName.displayName
-        let dir = appSupport.appendingPathComponent(appName, isDirectory: true)
+        let dir = appSupport.appendingPathComponent(AppName.displayName, isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        return dir
-    }
-
-    private static var settingsFileURL: URL {
-        storageDirectory.appendingPathComponent(".settings")
+        return dir.appendingPathComponent(".settings")
     }
 
     // MARK: - Public API
 
     static func load(account: String) -> String? {
-        let url = settingsFileURL
-        migrateFromKeychainIfNeeded(
-            account: account, to: url,
-            readKeychain: loadFromKeychain, deleteKeychain: deleteFromKeychain
-        )
-        return loadSettings(from: url)[account]
+        load(account: account, from: settingsFileURL, secrets: keychain)
     }
 
-    static func save(_ value: String, account: String) {
-        set(value, account: account, in: settingsFileURL)
+    /// Returns false when the value could not be stored. A secret is never written to
+    /// the settings file as a fallback.
+    @discardableResult
+    static func save(_ value: String, account: String) -> Bool {
+        set(value, account: account, in: settingsFileURL, secrets: keychain)
     }
 
-    static func delete(account: String) {
-        set(nil, account: account, in: settingsFileURL)
+    @discardableResult
+    static func delete(account: String) -> Bool {
+        set(nil, account: account, in: settingsFileURL, secrets: keychain)
     }
 
-    static func set(_ value: String?, account: String, in url: URL) {
-        var settings = loadSettings(from: url)
-        settings[account] = value
-        // Commit an explicit replacement or removal and its migration decision atomically.
-        if account == legacyAccount { settings[migrationDoneKey] = "true" }
-        try? writeSettings(settings, to: url)
+    // MARK: - Storage rules
+
+    static func load(account: String, from url: URL, secrets: SecretStore) -> String? {
+        let settings = loadSettings(from: url)
+        guard secretAccounts.contains(account) else { return settings[account] }
+
+        // A key in the file is the newest choice made in an earlier version. Move it to
+        // the Keychain, and clear the plaintext copy only once it reads back correctly.
+        if let value = settings[account],
+           !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if secrets.write(value, account), secrets.read(account) == value {
+                removePlaintext(account: account, in: url)
+            }
+            return value
+        }
+
+        // An earlier version finished its migration and the key was then removed, so any
+        // Keychain copy is stale. Forget the marker first so this can only happen once.
+        if account == legacyAccount, settings[fileMigrationKey] != nil {
+            if removePlaintext(account: account, in: url) { secrets.delete(account) }
+            return nil
+        }
+        return secrets.read(account)
+    }
+
+    @discardableResult
+    static func set(_ value: String?, account: String, in url: URL, secrets: SecretStore) -> Bool {
+        guard secretAccounts.contains(account) else {
+            var settings = loadSettings(from: url)
+            settings[account] = value
+            return writeSettings(settings, to: url)
+        }
+        if let value {
+            guard secrets.write(value, account) else { return false }
+        } else {
+            secrets.delete(account)
+        }
+        return removePlaintext(account: account, in: url)
     }
 
     // MARK: - File I/O
 
+    @discardableResult
+    private static func removePlaintext(account: String, in url: URL) -> Bool {
+        var settings = loadSettings(from: url)
+        let hadValue = settings.removeValue(forKey: account) != nil
+        let hadMarker = account == legacyAccount && settings.removeValue(forKey: fileMigrationKey) != nil
+        return hadValue || hadMarker ? writeSettings(settings, to: url) : true
+    }
+
     private static func loadSettings(from url: URL) -> [String: String] {
-        guard FileManager.default.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url),
+        guard let data = try? Data(contentsOf: url),
               let dict = try? JSONDecoder().decode([String: String].self, from: data) else {
             return [:]
         }
         return dict
     }
 
-    private static func writeSettings(_ dict: [String: String], to url: URL) throws {
-        let data = try JSONEncoder().encode(dict)
-        try data.write(to: url, options: [.atomic])
-        // Restrict to owner-only read/write (0600)
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o600],
-            ofItemAtPath: url.path
-        )
-    }
-
-    // MARK: - One-time migration from Keychain
-
-    // Only the primary API key was stored in Keychain. Other settings must never
-    // finish a pending migration or initiate their own Keychain lookup.
-    static let legacyAccount = "groq_api_key"
-    private static let migrationDoneKey = "keychain_migration_done"
-
-    static func migrateFromKeychainIfNeeded(
-        account: String,
-        to url: URL,
-        readKeychain: (String) -> String?,
-        deleteKeychain: (String) -> Void
-    ) {
-        guard account == legacyAccount else { return }
-        var settings = loadSettings(from: url)
-        guard settings[migrationDoneKey] == nil, settings[account] == nil else { return }
-        settings[migrationDoneKey] = "true"
-
-        guard let value = readKeychain(account),
-              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            try? writeSettings(settings, to: url)
-            return
-        }
-
-        settings[account] = value
-        // Keep the source if writing, restricting permissions, or reading back fails.
+    private static func writeSettings(_ dict: [String: String], to url: URL) -> Bool {
         do {
-            try writeSettings(settings, to: url)
+            try JSONEncoder().encode(dict).write(to: url, options: [.atomic])
+            // Restrict to owner-only read/write (0600)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            return true
         } catch {
-            return
+            return false
         }
-        guard loadSettings(from: url)[account] == value else { return }
-        deleteKeychain(account)
     }
 
-    // MARK: - Legacy Keychain helpers (for migration only)
+    // MARK: - Keychain
 
-    private static func loadFromKeychain(account: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: bundleID,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess,
-              let data = result as? Data,
-              let value = String(data: data, encoding: .utf8) else {
-            return nil
-        }
-        return value
-    }
+    private static let keychain = SecretStore(
+        read: readFromKeychain, write: writeToKeychain, delete: deleteFromKeychain
+    )
 
-    private static func deleteFromKeychain(account: String) {
-        let query: [String: Any] = [
+    private static func keychainQuery(_ account: String) -> [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: bundleID,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(query as CFDictionary)
+    }
+
+    private static func readFromKeychain(account: String) -> String? {
+        var query = keychainQuery(account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func writeToKeychain(value: String, account: String) -> Bool {
+        let attributes: [String: Any] = [kSecValueData as String: Data(value.utf8)]
+        let query = keychainQuery(account)
+        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        guard status == errSecItemNotFound else { return status == errSecSuccess }
+        let item = query.merging(attributes) { _, new in new }
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+    }
+
+    private static func deleteFromKeychain(account: String) {
+        SecItemDelete(keychainQuery(account) as CFDictionary)
     }
 }

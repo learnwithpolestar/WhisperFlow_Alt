@@ -168,7 +168,7 @@ struct SetupView: View {
             if granted { autoAdvance(from: .accessibility) }
         }
         .onChange(of: appState.hasScreenRecordingPermission) { granted in
-            if granted { autoAdvance(from: .screenRecording) }
+            if granted && appState.contextScreenshotsEnabled { autoAdvance(from: .screenRecording) }
         }
         .frame(
             minHeight: SetupWindowLayout.minimumContentHeight,
@@ -366,7 +366,8 @@ struct SetupView: View {
         switch mark(for: item) {
         case .done:
             switch item {
-            case .microphone, .accessibility, .screen: return "Allowed"
+            case .screen: return appState.contextScreenshotsEnabled ? "Allowed" : "Off"
+            case .microphone, .accessibility: return "Allowed"
             default: return "Done"
             }
         case .active, .pending:
@@ -644,10 +645,10 @@ struct SetupView: View {
         VStack(spacing: 20) {
             StepIcon(systemName: "camera.viewfinder")
 
-            Text("Screen Recording")
+            Text("Screen context (optional)")
                 .onboardingTitle()
 
-            Text("Lets \(AppName.displayName) spell names and terms right for the app you're in.")
+            Text("If you turn this on, each dictation sends a screenshot of the window you're in to your AI provider, to help spell names and terms. Without it, only the app name, window title and selected text are sent. You can change this in Settings.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -671,7 +672,10 @@ struct SetupView: View {
             }
             .padding(12)
             .onboardingCard()
+            .opacity(appState.contextScreenshotsEnabled ? 1 : 0.4)
+            .disabled(!appState.contextScreenshotsEnabled)
 
+            Toggle("Send window screenshots", isOn: $appState.contextScreenshotsEnabled)
         }
         .onAppear {
             startScreenRecordingPolling()
@@ -1129,7 +1133,7 @@ struct SetupView: View {
         case .accessibility:
             return accessibilityGranted
         case .screenRecording:
-            return appState.hasScreenRecordingPermission
+            return !appState.contextScreenshotsEnabled || appState.hasScreenRecordingPermission
         case .testTranscription:
             return testPhase == .done && !testTranscript.isEmpty && testError == nil
         default:

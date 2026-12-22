@@ -1286,7 +1286,10 @@ struct GeneralSettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             Toggle("Use active window context", isOn: $appState.contextCaptureEnabled)
 
-            Text("Uses window context to help with names and terminology in new dictations. Turn off to skip their screenshots and context requests; accuracy may decrease. Edit Mode still uses selected text. The manual Context Prompt test asks before overriding this setting, and retrying history can reuse its saved context.")
+            Toggle("Include a screenshot of the active window", isOn: $appState.contextScreenshotsEnabled)
+                .disabled(!appState.contextCaptureEnabled)
+
+            Text("Window context sends the app name, window title and selected text to your AI provider to help with names and terminology. Screenshots are sent only if you turn them on, and need Screen Recording permission. Turn off window context to skip both; accuracy may decrease. Edit Mode still uses selected text. The manual Context Prompt test asks before overriding this setting, and retrying history can reuse its saved context.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -2058,6 +2061,7 @@ struct PromptsSettingsView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Toggle("Allow full-desktop screenshot fallback", isOn: $appState.desktopScreenshotFallbackEnabled)
+                    .disabled(!appState.contextScreenshotsEnabled)
                 Text("When active-window capture fails, Notype can capture the full desktop, including other apps, and send it to your configured context provider. Turn this off to continue without a screenshot when active-window capture fails. Applies to new context captures.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -2069,7 +2073,7 @@ struct PromptsSettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Test Context Prompt")
                     .font(.caption.weight(.semibold))
-                Text("This manual test captures a screenshot and metadata from the frontmost app and sends them to your configured context provider. If active-window capture fails and full-desktop fallback is enabled, the screenshot may include the full desktop, including other apps. The test runs independently of the dictation setting. If active window context is off, you will be asked to confirm this one test.")
+                Text("This manual test captures metadata from the frontmost app, plus a screenshot if screenshots are on, and sends them to your configured context provider. If active-window capture fails and full-desktop fallback is enabled, the screenshot may include the full desktop, including other apps. The test runs independently of the dictation setting. If active window context is off, you will be asked to confirm this one test.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -2094,7 +2098,7 @@ struct PromptsSettingsView: View {
                         runContextPromptTest()
                     }
                 } message: {
-                    Text("This one test will capture a screenshot and app metadata and send them to your configured context provider. If active-window capture fails and full-desktop fallback is enabled, the screenshot may include the full desktop, including other apps. Your dictation setting will stay off.")
+                    Text("This one test will capture app metadata, plus a screenshot if screenshots are on, and send them to your configured context provider. If active-window capture fails and full-desktop fallback is enabled, the screenshot may include the full desktop, including other apps. Your dictation setting will stay off.")
                 }
 
                 if appState.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -2194,6 +2198,20 @@ struct RunLogView: View {
             }
             .padding(.horizontal, 24)
             .padding(.top, 20)
+            .padding(.bottom, 12)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("Save for each dictation", selection: $appState.runHistoryPolicy) {
+                    ForEach(RunHistoryPolicy.allCases) { policy in
+                        Text(policy.title).tag(policy)
+                    }
+                }
+                Text(appState.runHistoryPolicy.explanation + " Changing this doesn't remove older entries; use Clear History for that.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 24)
             .padding(.bottom, 12)
 
             Divider()

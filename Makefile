@@ -37,6 +37,9 @@ TEST_PRODUCTION_SOURCES = \
 	Sources/RealtimeFinalizationAwaiter.swift \
 	Sources/RealtimeTranscriptFallback.swift \
 	Sources/RealtimeTranscriptionService.swift \
+	Sources/ProviderURLPolicy.swift \
+	Sources/RunHistoryPolicy.swift \
+	Sources/UpdateSignature.swift \
 	Sources/RecordingCaptureTiming.swift \
 	Sources/RecordingTimerPreference.swift \
 	Sources/SetupWindowLayout.swift \
@@ -70,7 +73,7 @@ ICON_SOURCE = Resources/AppIcon-Source.png
 ICON_ICNS = Resources/AppIcon.icns
 endif
 
-.PHONY: all check clean run icon dmg codesign-dmg notarize test typecheck validate
+.PHONY: all check clean run icon dmg dmg-simple codesign-dmg notarize test typecheck validate
 
 all: $(APP_EXECUTABLE_TARGET)
 
@@ -197,6 +200,15 @@ dmg: all
 		"$(BUILD_DIR)/dmg-staging"
 	@rm -rf $(BUILD_DIR)/dmg-staging
 	@echo "Created $(BUILD_DIR)/$(APP_NAME).dmg"
+
+# A plain DMG using only tools that ship with macOS.
+dmg-simple: all
+	@rm -rf "$(BUILD_DIR)/dmg-staging" "$(BUILD_DIR)/$(APP_NAME).dmg"
+	@mkdir -p "$(BUILD_DIR)/dmg-staging"
+	@cp -R "$(APP_BUNDLE)" "$(BUILD_DIR)/dmg-staging/"
+	@ln -s /Applications "$(BUILD_DIR)/dmg-staging/Applications"
+	hdiutil create -volname "$(APP_NAME)" -srcfolder "$(BUILD_DIR)/dmg-staging" -ov -format UDZO "$(BUILD_DIR)/$(APP_NAME).dmg"
+	@rm -rf "$(BUILD_DIR)/dmg-staging"
 
 codesign-dmg: dmg
 	codesign --force --sign "$(CODESIGN_IDENTITY)" "$(BUILD_DIR)/$(APP_NAME).dmg"

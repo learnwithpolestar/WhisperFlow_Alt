@@ -36,9 +36,22 @@ enum DesktopScreenshotFallbackPreference {
     static let storageKey = "context_desktop_screenshot_fallback_enabled"
 
     static func load(from defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: storageKey) == nil
-            ? true
-            : defaults.bool(forKey: storageKey)
+        // Off until the user chooses it: the desktop can show unrelated apps.
+        defaults.bool(forKey: storageKey)
+    }
+
+    static func save(_ enabled: Bool, to defaults: UserDefaults) {
+        defaults.set(enabled, forKey: storageKey)
+    }
+}
+
+/// Whether dictation may capture and send a window screenshot. Off until the user opts in.
+enum ContextScreenshotPreference {
+    static let storageKey = "context_screenshots_enabled"
+    static let disabledStatus = "Screenshots are off in Settings"
+
+    static func load(from defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: storageKey)
     }
 
     static func save(_ enabled: Bool, to defaults: UserDefaults) {
@@ -66,6 +79,7 @@ Return only two sentences, no labels, no markdown, no extra commentary.
     private let screenshotCompressionPrimary = 0.5
     private let screenshotMaxDimension: CGFloat
     private let desktopScreenshotFallbackEnabled: Bool
+    private let screenshotsEnabled: Bool
     private var contextRequestTimeoutSeconds: TimeInterval {
         let override = UserDefaults.standard.double(forKey: "context_request_timeout_seconds")
         return override > 0 ? override : 20
@@ -77,8 +91,10 @@ Return only two sentences, no labels, no markdown, no extra commentary.
         customContextPrompt: String = "",
         contextModel: String = AppContextService.defaultContextModel,
         screenshotMaxDimension: CGFloat = AppContextService.defaultScreenshotMaxDimension,
-        desktopScreenshotFallbackEnabled: Bool = true
+        desktopScreenshotFallbackEnabled: Bool = true,
+        screenshotsEnabled: Bool = false
     ) {
+        self.screenshotsEnabled = screenshotsEnabled
         self.apiKey = apiKey
         self.desktopScreenshotFallbackEnabled = desktopScreenshotFallbackEnabled
         self.baseURL = baseURL
@@ -146,7 +162,7 @@ Return only two sentences, no labels, no markdown, no extra commentary.
 
         let windowTitle = focusedWindowTitle(from: appElement) ?? appName
         let selectedText = selectedText(from: appElement)
-        let screenshot = captureScreenshotIfNotCancelled {
+        let screenshot = captureScreenshotIfEnabled {
             captureActiveWindowScreenshot(
                 processIdentifier: frontmostApp.processIdentifier,
                 appElement: appElement,
@@ -188,6 +204,15 @@ Return only two sentences, no labels, no markdown, no extra commentary.
             screenshotMimeType: screenshot.mimeType,
             screenshotError: screenshot.error
         )
+    }
+
+    func captureScreenshotIfEnabled(
+        using capture: () -> (dataURL: String?, mimeType: String?, error: String?)
+    ) -> (dataURL: String?, mimeType: String?, error: String?) {
+        guard screenshotsEnabled else {
+            return (nil, nil, ContextScreenshotPreference.disabledStatus)
+        }
+        return captureScreenshotIfNotCancelled(using: capture)
     }
 
     func captureScreenshotIfNotCancelled(

@@ -29,6 +29,7 @@ struct NotypeTests {
         AppTextInsertionDispatchTests.run()
         LazyAccessibilityActivationCoreTests.run()
         await TranscriptionServiceTests.run()
+        await PrivacyPolicyTests.run()
         await APIConfigurationDraftTests.run()
         WaveformAmplitudeTests.run()
         VoiceRoutingTests.run()

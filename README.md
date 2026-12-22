@@ -185,7 +185,7 @@ I built Notype to fix the ways typing and dictation get in the way of thinking.
 
 **The Problem**: Most voice tools send your audio to their servers, and you have no idea what happens to it next.
 
-**The Fix** is no middleman. **There is no Notype server.** Your audio and text go straight from your Mac to the provider *you* configured, and nowhere else. Your API key lives in the macOS Keychain. Point Notype at a local model and nothing leaves your machine at all.
+**The Fix** is no middleman. **There is no Notype server.** Your audio and text go straight from your Mac to the provider *you* configured, and nowhere else. Your API key lives in the macOS Keychain. Screenshots are off unless you turn them on. Point Notype at a local model and nothing leaves your machine at all.
 
 ### #5: Somewhere To Just Write
 
@@ -279,7 +279,7 @@ Then your response would be ONLY the cleaned up text, so here your response is O
 
 ## Your data
 
-There is no Notype server, no account and no tracking. The only data that leaves your computer is the API call to the transcription and LLM provider you configured. API keys are stored in the macOS Keychain. Settings and the Typewriter's drafts stay on your Mac.
+There is no Notype server, no account and no tracking. The only data that leaves your computer is the API call to the transcription and LLM provider you configured. With window context on (the default), that includes the app name, window title and selected text; screenshots are sent only if you turn them on. Update checks contact GitHub. API keys are stored in the macOS Keychain. The Run Log saves the text of your dictations unencrypted on your Mac, and you can turn it off. Settings and the Typewriter's drafts stay on your Mac.
 
 ## Contributing
 

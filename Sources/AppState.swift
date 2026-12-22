@@ -469,6 +469,17 @@ final class AppState: ObservableObject, @unchecked Sendable {
         }
     }
 
+    @Published var contextScreenshotsEnabled: Bool {
+        didSet {
+            ContextScreenshotPreference.save(contextScreenshotsEnabled, to: .standard)
+            rebuildContextService()
+        }
+    }
+
+    @Published var runHistoryPolicy = RunHistoryPolicy.load(from: .standard) {
+        didSet { runHistoryPolicy.save(to: .standard) }
+    }
+
     @Published var contextScreenshotMaxDimension: Int {
         didSet {
             let normalizedDimension = Self.normalizedContextScreenshotMaxDimension(contextScreenshotMaxDimension)
@@ -786,6 +797,7 @@ final class AppState: ObservableObject, @unchecked Sendable {
             ? UserDefaults.standard.integer(forKey: contextScreenshotMaxDimensionStorageKey)
             : Self.defaultContextScreenshotMaxDimension
         let desktopScreenshotFallbackEnabled = DesktopScreenshotFallbackPreference.load(from: .standard)
+        let contextScreenshotsEnabled = ContextScreenshotPreference.load(from: .standard)
         let contextScreenshotMaxDimension = Self.normalizedContextScreenshotMaxDimension(storedContextScreenshotMaxDimension)
         let shortcutStartDelay = max(0, UserDefaults.standard.double(forKey: shortcutStartDelayStorageKey))
         let isCommandModeEnabled = UserDefaults.standard.object(forKey: commandModeEnabledStorageKey) == nil
@@ -853,7 +865,8 @@ final class AppState: ObservableObject, @unchecked Sendable {
             customContextPrompt: customContextPrompt,
             contextModel: contextModel,
             contextScreenshotMaxDimension: contextScreenshotMaxDimension,
-            desktopScreenshotFallbackEnabled: desktopScreenshotFallbackEnabled
+            desktopScreenshotFallbackEnabled: desktopScreenshotFallbackEnabled,
+            contextScreenshotsEnabled: contextScreenshotsEnabled
         )
         self.hasCompletedSetup = hasCompletedSetup
         self.apiKey = apiKey
@@ -886,6 +899,7 @@ final class AppState: ObservableObject, @unchecked Sendable {
         self.contextCaptureEnabled = contextCaptureEnabled
         self.instructionExecutionGuardEnabled = instructionExecutionGuardEnabled
         self.desktopScreenshotFallbackEnabled = desktopScreenshotFallbackEnabled
+        self.contextScreenshotsEnabled = contextScreenshotsEnabled
         self.contextScreenshotMaxDimension = contextScreenshotMaxDimension
         self.customSystemPromptLastModified = customSystemPromptLastModified
         self.customContextPromptLastModified = customContextPromptLastModified
@@ -980,12 +994,15 @@ final class AppState: ObservableObject, @unchecked Sendable {
         return ""
     }
 
+    private static let credentialSaveFailure =
+        "Couldn't save your provider settings securely. They will work until you quit, then need to be entered again."
+
     private func persistAPIKey(_ value: String) {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             AppSettingsStorage.delete(account: apiKeyStorageKey)
-        } else {
-            AppSettingsStorage.save(trimmed, account: apiKeyStorageKey)
+        } else if !AppSettingsStorage.save(trimmed, account: apiKeyStorageKey) {
+            errorMessage = Self.credentialSaveFailure
         }
     }
 
@@ -1111,7 +1128,8 @@ final class AppState: ObservableObject, @unchecked Sendable {
         customContextPrompt: String,
         contextModel: String,
         contextScreenshotMaxDimension: Int,
-        desktopScreenshotFallbackEnabled: Bool
+        desktopScreenshotFallbackEnabled: Bool,
+        contextScreenshotsEnabled: Bool
     ) -> AppContextService {
         AppContextService(
             apiKey: apiKey,
@@ -1119,7 +1137,8 @@ final class AppState: ObservableObject, @unchecked Sendable {
             customContextPrompt: customContextPrompt,
             contextModel: contextModel,
             screenshotMaxDimension: CGFloat(normalizedContextScreenshotMaxDimension(contextScreenshotMaxDimension)),
-            desktopScreenshotFallbackEnabled: desktopScreenshotFallbackEnabled
+            desktopScreenshotFallbackEnabled: desktopScreenshotFallbackEnabled,
+            screenshotsEnabled: contextScreenshotsEnabled
         )
     }
 
@@ -1130,7 +1149,8 @@ final class AppState: ObservableObject, @unchecked Sendable {
             customContextPrompt: customContextPrompt,
             contextModel: contextModel,
             contextScreenshotMaxDimension: contextScreenshotMaxDimension,
-            desktopScreenshotFallbackEnabled: desktopScreenshotFallbackEnabled
+            desktopScreenshotFallbackEnabled: desktopScreenshotFallbackEnabled,
+            contextScreenshotsEnabled: contextScreenshotsEnabled
         )
     }
 
@@ -1176,8 +1196,8 @@ final class AppState: ObservableObject, @unchecked Sendable {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             AppSettingsStorage.delete(account: account)
-        } else {
-            AppSettingsStorage.save(trimmed, account: account)
+        } else if !AppSettingsStorage.save(trimmed, account: account) {
+            errorMessage = Self.credentialSaveFailure
         }
     }
 
@@ -2308,7 +2328,7 @@ final class AppState: ObservableObject, @unchecked Sendable {
             manualCommandRequested: manualCommandRequested
         ) else { return false }
 
-        if resolvedIntent.isCommandMode && contextCaptureEnabled {
+        if resolvedIntent.isCommandMode && contextCaptureEnabled && contextScreenshotsEnabled {
             guard ensureScreenCaptureAccess() else { return false }
             if let startedAt {
                 os_log(.info, log: recordingLog, "screen capture check passed: %.3fms", (CFAbsoluteTimeGetCurrent() - startedAt) * 1000)
@@ -3262,8 +3282,13 @@ final class AppState: ObservableObject, @unchecked Sendable {
             contextBundleIdentifier: context.bundleIdentifier,
             contextWindowTitle: context.windowTitle
         )
+        let storedEntry = runHistoryPolicy.itemToStore(newEntry)
+        if let audioFileName, storedEntry?.audioFileName == nil {
+            Self.deleteAudioFile(audioFileName)
+        }
+        guard let storedEntry else { return }
         do {
-            let removedAudioFileNames = try pipelineHistoryStore.append(newEntry, maxCount: maxPipelineHistoryCount)
+            let removedAudioFileNames = try pipelineHistoryStore.append(storedEntry, maxCount: maxPipelineHistoryCount)
             for audioFileName in removedAudioFileNames {
                 Self.deleteAudioFile(audioFileName)
             }
